@@ -1,5 +1,14 @@
 FROM alpine AS builder
 
+# The nginx release built from source: the mainline branch, which Alpine does
+# not package. Left empty, the build looks up the current mainline version on
+# nginx.org; the release workflow looks it up once and passes it, so the image
+# and the bundle agree and a new release busts the layer cache. Alpine's nginx
+# package is still installed below, for its configure arguments here and its
+# layout in the final image; only the binary is replaced. The lookup is the same
+# in bundle/Dockerfile and .github/workflows/release.yml.
+ARG NGINX_VERSION=
+
 WORKDIR /build
 
 RUN apk --no-cache upgrade && \
@@ -17,10 +26,15 @@ RUN apk --no-cache upgrade && \
       linux-headers    \
       gd-dev           \
       zlib-dev      && \
-    nginx_version=$(nginx -v 2>&1 | sed 's/^[^0-9]*//') && \
-    curl -sL -o nginx-${nginx_version}.tar.gz http://nginx.org/download/nginx-${nginx_version}.tar.gz && \
-    tar -xf nginx-${nginx_version}.tar.gz && \
-    mv nginx-${nginx_version} nginx && \
+    if [ -z "$NGINX_VERSION" ]; then \
+      NGINX_VERSION=$(curl -fsSL https://nginx.org/en/download.html | sed -n 's/.*Mainline version//p' | \
+        grep -oE 'nginx-[0-9]+\.[0-9]+\.[0-9]+\.tar' | head -n1 | sed 's/^nginx-//; s/\.tar$//'); \
+      [ -n "$NGINX_VERSION" ] || { echo "cannot find the nginx mainline version on nginx.org" >&2; exit 1; }; \
+    fi && \
+    echo "nginx $NGINX_VERSION" && \
+    curl -fsSL -o nginx-${NGINX_VERSION}.tar.gz https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz && \
+    tar -xf nginx-${NGINX_VERSION}.tar.gz && \
+    mv nginx-${NGINX_VERSION} nginx && \
     git clone --recurse-submodules https://github.com/kjdev/nginx-auth-jwt.git && \
     git clone https://github.com/yamax2/nginx-dav-ext-module.git
 

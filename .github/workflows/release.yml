@@ -10,9 +10,35 @@ env:
   IMAGE_NAME: yamax2/storagenode
 
 jobs:
+  # Both Dockerfiles can look up the nginx mainline version themselves, but
+  # inside the build the lookup sits in a cached layer: its command never
+  # changes, so the GHA cache would keep serving the old release. Looking it up
+  # here and passing it as a build arg busts the cache when nginx releases, and
+  # gives the image and the bundle the same version. Same lookup as in the
+  # Dockerfiles.
+  nginx:
+    name: Resolve nginx mainline version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+
+    steps:
+      - name: Resolve
+        id: resolve
+        run: |
+          version=$(curl -fsSL https://nginx.org/en/download.html | sed -n 's/.*Mainline version//p' |
+            grep -oE 'nginx-[0-9]+\.[0-9]+\.[0-9]+\.tar' | head -n1 | sed 's/^nginx-//; s/\.tar$//')
+          if [ -z "$version" ]; then
+            echo "::error::Cannot find the nginx mainline version on https://nginx.org/en/download.html"
+            exit 1
+          fi
+          echo "nginx mainline: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    needs: [nginx]
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +95,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: NGINX_VERSION=${{ needs.nginx.outputs.version }}
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,scope=${{ env.PLATFORM_PAIR }},mode=max
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
@@ -132,6 +159,7 @@ jobs:
   bundle:
     name: Build ${{ matrix.name }} archive
     runs-on: ubuntu-24.04
+    needs: [nginx]
     permissions:
       contents: write
     strategy:
@@ -172,6 +200,7 @@ jobs:
           file: ./bundle/Dockerfile
           target: bundle
           platforms: ${{ matrix.platform }}
+          build-args: NGINX_VERSION=${{ needs.nginx.outputs.version }}
           cache-from: type=gha,scope=bundle-${{ matrix.name }}
           cache-to: type=gha,scope=bundle-${{ matrix.name }},mode=max
           outputs: type=local,dest=./bundle-out
